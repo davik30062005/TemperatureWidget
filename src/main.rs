@@ -4,6 +4,7 @@
 
 mod render;
 mod dxgpu;
+mod pdh;
 mod sensors;
 mod settings;
 mod system;
@@ -680,9 +681,10 @@ fn check_fullscreen(hwnd: HWND) {
 // ───────────── Menu ─────────────
 
 fn show_menu(hwnd: HWND) {
-    let Some((s, gpus, visible)) = with_app(|a| {
+    let Some((s, gpus, visible, status)) = with_app(|a| {
         let gpus = a.sensors.as_ref().map(|s| (s.gpu_names(), s.gpu_index)).unwrap_or_default();
-        (a.settings.clone(), gpus, unsafe { IsWindowVisible(a.hwnd) }.as_bool())
+        let status = a.sensors.as_ref().map(|s| s.cpu_status()).unwrap_or_default();
+        (a.settings.clone(), gpus, unsafe { IsWindowVisible(a.hwnd) }.as_bool(), status)
     }) else {
         return;
     };
@@ -703,6 +705,10 @@ fn show_menu(hwnd: HWND) {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         };
 
+        if !status.is_empty() {
+            add(m, MF_GRAYED, 0, &status); // nguồn đọc cảm biến CPU, để dễ tìm lỗi
+            sep(m);
+        }
         add(m, MF_STRING, ID_TOGGLE_SHOW, if visible { "Ẩn widget" } else { "Hiện widget" });
         sep(m);
         if let Ok(g) = CreatePopupMenu() {

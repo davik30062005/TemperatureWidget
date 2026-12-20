@@ -17,7 +17,7 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 
 ## Tải về
 
-Vào mục **Releases**, tải file `TemperatureWidget-v0.3.0-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
+Vào mục **Releases**, tải file `TemperatureWidget-v0.3.1-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
 
 ## Yêu cầu
 
@@ -29,7 +29,7 @@ Vào mục **Releases**, tải file `TemperatureWidget-v0.3.0-win-x64.zip`, gi�
 | Driver | [PawnIO](https://pawnio.eu) phải được cài để đọc cảm biến CPU |
 | Quyền | Administrator (app tự hỏi UAC khi mở) |
 
-Tải CPU, tải GPU và RAM hiện được mà không cần PawnIO. Hỗ trợ CPU Intel, GPU NVIDIA và GPU Intel đã viết theo tài liệu nhưng **chưa được thử trên máy thật**.
+Tải CPU, tải GPU và RAM hiện được mà không cần PawnIO. Nếu không đọc trực tiếp được CPU, app tự dùng cảm biến của Windows: nhiệt từ vùng nhiệt ACPI (laptop thường có) và điện từ bộ đếm Energy Meter. Dòng xám trên cùng của menu chuột phải cho biết CPU đang được đọc qua đâu. Hỗ trợ CPU Intel, GPU NVIDIA và GPU Intel đã viết theo tài liệu nhưng **chưa được thử trên máy thật**.
 
 **GPU tích hợp Intel** không có cảm biến nhiệt riêng (nằm chung đế với CPU), nên vòng nhiệt GPU hiện nhiệt của đế chip, tức nhiệt package CPU. Điện năng lấy từ bộ đếm RAPL phần đồ họa (PP1).
 

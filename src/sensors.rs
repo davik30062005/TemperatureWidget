@@ -53,6 +53,11 @@ pub type Reading = [Option<f32>; METRIC_COUNT];
 
 pub struct Sensors {
     cpu: Option<CpuSensor>,
+    cpu_error: Option<String>,
+    /// Dự phòng khi không đọc trực tiếp được: nhiệt ACPI và công suất RAPL do Windows cung cấp
+    thermal: Option<crate::pdh::Counter>,
+    energy: Option<crate::pdh::Counter>,
+    cpu_src: (&'static str, &'static str),
     adl: Option<Adl>,
     nv: Option<Nvml>,
     dx: crate::dxgpu::DxGpus,
@@ -100,8 +105,16 @@ impl Sensors {
             }
         }
         gpus.sort_by_key(|g| g.0);
+        let (cpu, cpu_error) = match CpuSensor::open() {
+            Ok(c) => (Some(c), None),
+            Err(e) => (None, Some(e)),
+        };
         Self {
-            cpu: CpuSensor::open(),
+            cpu,
+            cpu_error,
+            thermal: crate::pdh::Counter::open("\\Thermal Zone Information(*)\\High Precision Temperature"),
+            energy: crate::pdh::Counter::open("\\Energy Meter(*)\\Power"),
+            cpu_src: ("", ""),
             adl,
             nv,
             dx,
@@ -109,6 +122,24 @@ impl Sensors {
             gpu_index: 0,
             last_times: None,
         }
+    }
+
+    /// Một dòng mô tả nguồn đọc cảm biến CPU (hiện trong menu để dễ tìm lỗi)
+    pub fn cpu_status(&self) -> String {
+        let direct = match (&self.cpu, &self.cpu_error) {
+            (Some(c), _) if c.last_hr.get() < 0 => format!("PawnIO đọc lỗi 0x{:08X}", c.last_hr.get() as u32),
+            (Some(_), _) => "đọc trực tiếp qua PawnIO".to_string(),
+            (None, Some(e)) => e.clone(),
+            (None, None) => "không rõ".to_string(),
+        };
+        let mut s = format!("Cảm biến CPU: {direct}");
+        if self.cpu_src.0 == "ACPI" {
+            s += " · nhiệt lấy từ ACPI của Windows";
+        }
+        if self.cpu_src.1 == "Windows" {
+            s += " · điện lấy từ Windows";
+        }
+        s
     }
 
     pub fn gpu_names(&self) -> Vec<String> {
@@ -128,6 +159,35 @@ impl Sensors {
             r[M_CPU_TEMP] = cpu.temperature();
             r[M_CPU_POWER] = cpu.package_power();
         }
+        // Dự phòng khi không đọc trực tiếp được (chưa cài PawnIO, driver lỗi…):
+        // nhiệt từ vùng nhiệt ACPI (laptop thường có), công suất từ Energy Meter của Windows.
+        let mut src = ("", "");
+        if r[M_CPU_TEMP].is_none() {
+            if let Some(c) = &self.thermal {
+                // "High Precision Temperature" tính bằng 1/10 độ Kelvin
+                let t = c
+                    .values()
+                    .into_iter()
+                    .map(|(_, v)| v / 10.0 - 273.15)
+                    .filter(|t| *t > 0.0 && *t < 150.0)
+                    .fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t))));
+                if let Some(t) = t {
+                    r[M_CPU_TEMP] = Some(t as f32);
+                    src.0 = "ACPI";
+                }
+            }
+        }
+        if r[M_CPU_POWER].is_none() {
+            if let Some(c) = &self.energy {
+                // mW, instance dạng "rapl_package0_pkg"
+                let mw: f64 = c.values().iter().filter(|(n, _)| n.to_ascii_lowercase().ends_with("_pkg")).map(|x| x.1).sum();
+                if mw > 0.0 {
+                    r[M_CPU_POWER] = Some((mw / 1000.0) as f32);
+                    src.1 = "Windows";
+                }
+            }
+        }
+        self.cpu_src = src;
         match self.gpus.get(self.gpu_index).copied() {
             Some(GpuRef::Amd(i)) => {
                 if let Some(a) = &self.adl {
@@ -253,6 +313,8 @@ struct CpuSensor {
     package_sensor: bool,
     pkg: EnergyMeter,
     gt: EnergyMeter,
+    /// Mã trả về của lần gọi PawnIO gần nhất (để báo lỗi)
+    last_hr: std::cell::Cell<i32>,
 }
 
 /// Tính công suất từ bộ đếm năng lượng 32-bit (tự quay vòng): W = ΔJ / Δt
@@ -283,28 +345,31 @@ impl EnergyMeter {
 }
 
 impl CpuSensor {
-    fn open() -> Option<Self> {
-        let vendor = cpu_vendor()?;
+    fn open() -> Result<Self, String> {
+        let vendor = cpu_vendor().ok_or("CPU chưa được hỗ trợ")?;
         unsafe {
             let lib = LoadLibraryW(w!("C:\\Program Files\\PawnIO\\PawnIOLib.dll"))
                 .or_else(|_| LoadLibraryW(w!("PawnIOLib.dll")))
-                .ok()?;
-            let open: PawnOpen = std::mem::transmute(GetProcAddress(lib, s!("pawnio_open"))?);
-            let load: PawnLoad = std::mem::transmute(GetProcAddress(lib, s!("pawnio_load"))?);
-            let exec: PawnExec = std::mem::transmute(GetProcAddress(lib, s!("pawnio_execute"))?);
+                .map_err(|_| "chưa cài PawnIO".to_string())?;
+            let f = |n: PCSTR| GetProcAddress(lib, n).ok_or("PawnIO quá cũ, hãy cài bản mới".to_string());
+            let open: PawnOpen = std::mem::transmute(f(s!("pawnio_open"))?);
+            let load: PawnLoad = std::mem::transmute(f(s!("pawnio_load"))?);
+            let exec: PawnExec = std::mem::transmute(f(s!("pawnio_execute"))?);
 
             let mut h = HANDLE::default();
-            if open(&mut h) < 0 {
-                return None;
+            let hr = open(&mut h);
+            if hr < 0 {
+                return Err(format!("không mở được driver PawnIO (0x{:08X}) — cần quyền Admin", hr as u32));
             }
             let module = if vendor == Vendor::AmdZen { AMD_MODULE } else { INTEL_MODULE };
-            if load(h, module.as_ptr(), module.len()) < 0 {
-                return None;
+            let hr = load(h, module.as_ptr(), module.len());
+            if hr < 0 {
+                return Err(format!("PawnIO không nạp được module (0x{:08X}) — hãy cập nhật PawnIO", hr as u32));
             }
             // Mutex dùng chung với HWiNFO / LHM khi truy cập bus PCI
             let pci_mutex = CreateMutexW(None, false, w!("Global\\Access_PCI")).ok();
             let mut cpu = Self {
-                vendor, handle: h, exec, pci_mutex, energy_unit: 0.0, tj_max: 100.0, package_sensor: cpuid(6)[0] & (1 << 6) != 0, pkg: EnergyMeter::default(), gt: EnergyMeter::default(),
+                vendor, handle: h, exec, pci_mutex, energy_unit: 0.0, tj_max: 100.0, package_sensor: cpuid(6)[0] & (1 << 6) != 0, pkg: EnergyMeter::default(), gt: EnergyMeter::default(), last_hr: std::cell::Cell::new(0),
             };
             let unit_msr = if vendor == Vendor::AmdZen { AMD_MSR_PWR_UNIT } else { INTEL_RAPL_POWER_UNIT };
             if let Some(unit) = cpu.call("ioctl_read_msr", unit_msr) {
@@ -318,7 +383,7 @@ impl CpuSensor {
                     }
                 }
             }
-            Some(cpu)
+            Ok(cpu)
         }
     }
 
@@ -331,6 +396,7 @@ impl CpuSensor {
         let hr = unsafe {
             (self.exec)(self.handle, PCSTR(name.as_ptr()), input.as_ptr(), 1, out.as_mut_ptr(), 1, &mut n)
         };
+        self.last_hr.set(hr);
         (hr >= 0 && n >= 1).then_some(out[0])
     }
 
