@@ -1,0 +1,59 @@
+﻿# Temperature Widget
+
+Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, công suất điện và mức tải** của CPU, GPU và RAM bằng các vòng tròn, trên nền kính trong kiểu *liquid glass*.
+
+![widget](docs/screenshot.png)
+
+- Viết bằng **Rust** thuần (Win32 + Direct2D). Chỉ một file exe khoảng 480 KB, dùng khoảng **25 MB RAM**.
+- Tự đọc cảm biến, không cần LibreHardwareMonitor hay HWiNFO chạy nền.
+- **Tự chọn thông số**: nhiệt CPU, điện CPU, nhiệt GPU, điện GPU, tải CPU, tải GPU, RAM. Bật cùng lúc bao nhiêu cũng được, cửa sổ tự giãn hoặc co cho vừa.
+- **Biểu đồ 5 phút**: rê chuột lên một vòng để xem lịch sử, kèm mức thấp và cao nhất.
+- **Cảnh báo quá nhiệt**: khi vượt ngưỡng (70–95°C) thì viền nhấp nháy đỏ và Windows hiện thông báo.
+- **Chữ tự đổi màu**: chuyển sang chữ tối khi phía sau widget là nền sáng.
+- **Độ đậm nền**: cuộn chuột trên widget hoặc kéo thanh trượt, từ trong hẳn tới che kín.
+- **Chuột bấm xuyên qua** widget, và **tự ẩn khi chơi game hoặc xem toàn màn hình**.
+- Kéo thả như sticky note, tự hít vào mép màn hình, nhớ vị trí.
+- Menu chuột phải (trên widget hoặc icon khay): ghim trên cùng, chọn GPU, kiểu kính (Trong suốt / Kính mờ / Acrylic), kích thước 75–150%, khởi động cùng Windows.
+
+## Tải về
+
+Vào mục **Releases**, tải file `TemperatureWidget-v0.2.0-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
+
+## Yêu cầu
+
+| | |
+|---|---|
+| Hệ điều hành | Windows 11 (22H2 trở lên để có nền kính) |
+| CPU | AMD Ryzen (Zen 1–5) hoặc Intel Core |
+| GPU | AMD Radeon (qua driver AMD / ADL) hoặc NVIDIA (qua driver NVIDIA / NVML) |
+| Driver | [PawnIO](https://pawnio.eu) phải được cài để đọc cảm biến CPU |
+| Quyền | Administrator (app tự hỏi UAC khi mở) |
+
+Tải CPU, tải GPU và RAM hiện được mà không cần PawnIO. Hỗ trợ Intel và NVIDIA đã viết theo tài liệu nhưng **chưa được thử trên máy thật**.
+
+## Cách đọc cảm biến
+
+- **Nhiệt CPU AMD**: thanh ghi `Tctl` (SMN `0x59800`), giống mục "CPU (Tctl/Tdie)" trong HWiNFO.
+- **Nhiệt CPU Intel**: `TjMax − IA32_PACKAGE_THERM_STATUS`.
+- **Công suất CPU**: bộ đếm năng lượng RAPL của cả gói CPU, giống mục "CPU Package Power".
+- **GPU AMD**: thư viện ADL. Dòng Polaris dùng Overdrive N/6, dòng mới dùng PMLog.
+- **GPU NVIDIA**: thư viện NVML của driver.
+- **Tải CPU / RAM**: `GetSystemTimes`, `GlobalMemoryStatusEx`.
+
+Phần cứng được truy cập qua driver PawnIO với hai module `AMDFamily17.bin` và `IntelMSR.bin`, lấy từ [namazso/PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) (LGPL-2.1). Hằng số và công thức tham khảo từ [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor).
+
+## Build
+
+Cần Rust (toolchain `stable-x86_64-pc-windows-gnu` hoặc MSVC):
+
+```powershell
+cargo build --release
+```
+
+File chạy nằm ở `target\release\TemperatureWidget.exe`. Icon được `build.rs` tự nhúng vào exe, không cần rc.exe hay windres. Muốn vẽ lại icon thì chạy `assets\mkicon.ps1`.
+
+Chạy thử giao diện mà không cần quyền Admin: `TemperatureWidget.exe --test` (dùng file cài đặt riêng).
+
+## Giấy phép
+
+Mã nguồn dùng giấy phép MIT (xem `LICENSE`). Hai file `assets/*.bin` thuộc PawnIO.Modules, giấy phép LGPL-2.1.
