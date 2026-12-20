@@ -199,6 +199,7 @@ const AMD_MSR_PWR_UNIT: u64 = 0xC001_0299;
 const AMD_MSR_PKG_ENERGY: u64 = 0xC001_029B;
 // Intel
 const IA32_TEMPERATURE_TARGET: u64 = 0x1A2;
+const IA32_THERM_STATUS: u64 = 0x19C;
 const IA32_PACKAGE_THERM_STATUS: u64 = 0x1B1;
 const INTEL_RAPL_POWER_UNIT: u64 = 0x606;
 const INTEL_PKG_ENERGY_STATUS: u64 = 0x611;
@@ -210,6 +211,8 @@ struct CpuSensor {
     pci_mutex: Option<HANDLE>,
     energy_unit: f64,
     tj_max: f32,
+    /// CPU có cảm biến nhiệt package (CPUID.06H:EAX bit 6)
+    package_sensor: bool,
     last_energy: Option<(u32, Instant)>,
     last_power: Option<f32>,
 }
@@ -236,7 +239,7 @@ impl CpuSensor {
             // Mutex dùng chung với HWiNFO / LHM khi truy cập bus PCI
             let pci_mutex = CreateMutexW(None, false, w!("Global\\Access_PCI")).ok();
             let mut cpu = Self {
-                vendor, handle: h, exec, pci_mutex, energy_unit: 0.0, tj_max: 100.0, last_energy: None, last_power: None,
+                vendor, handle: h, exec, pci_mutex, energy_unit: 0.0, tj_max: 100.0, package_sensor: cpuid(6)[0] & (1 << 6) != 0, last_energy: None, last_power: None,
             };
             let unit_msr = if vendor == Vendor::AmdZen { AMD_MSR_PWR_UNIT } else { INTEL_RAPL_POWER_UNIT };
             if let Some(unit) = cpu.call("ioctl_read_msr", unit_msr) {
@@ -270,12 +273,24 @@ impl CpuSensor {
         match self.vendor {
             Vendor::AmdZen => self.amd_tctl(),
             Vendor::Intel => {
-                let raw = self.call("ioctl_read_msr", IA32_PACKAGE_THERM_STATUS)? as u32;
-                if raw & 0x8000_0000 == 0 {
-                    return None; // bit "reading valid"
+                // Nhiệt = TjMax - khoảng cách tới TjMax (bit 22:16).
+                // Thanh ghi PACKAGE không có bit "reading valid" (bit 31 để trống), chỉ thanh ghi
+                // của từng core mới có -> không được kiểm tra bit 31 ở đây.
+                let from = |raw: u32| {
+                    let t = self.tj_max - ((raw >> 16) & 0x7F) as f32;
+                    (t > 0.0 && t < 150.0).then_some(t)
+                };
+                if self.package_sensor {
+                    if let Some(t) = self.call("ioctl_read_msr", IA32_PACKAGE_THERM_STATUS).and_then(|r| from(r as u32)) {
+                        return Some(t);
+                    }
                 }
-                let t = self.tj_max - ((raw >> 16) & 0x7F) as f32;
-                (t > 0.0 && t < 150.0).then_some(t)
+                // CPU đời cũ không có cảm biến package: dùng cảm biến của core
+                let raw = self.call("ioctl_read_msr", IA32_THERM_STATUS)? as u32;
+                if raw & 0x8000_0000 == 0 {
+                    return None;
+                }
+                from(raw)
             }
         }
     }

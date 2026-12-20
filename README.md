@@ -1,4 +1,4 @@
-﻿# Temperature Widget
+# Temperature Widget
 
 Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, công suất điện và mức tải** của CPU, GPU và RAM bằng các vòng tròn, trên nền kính trong kiểu *liquid glass*.
 
@@ -17,7 +17,7 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 
 ## Tải về
 
-Vào mục **Releases**, tải file `TemperatureWidget-v0.2.0-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
+Vào mục **Releases**, tải file `TemperatureWidget-v0.2.1-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
 
 ## Yêu cầu
 
