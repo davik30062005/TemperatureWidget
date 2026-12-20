@@ -4,6 +4,7 @@
 
 mod render;
 mod dxgpu;
+mod fps;
 mod pdh;
 mod sensors;
 mod settings;
@@ -369,6 +370,7 @@ fn short_name(id: usize) -> String {
         Kind::Power => format!("{} điện", m.caption),
         Kind::Load => format!("{} tải", m.caption),
         Kind::Ram => "RAM".into(),
+        Kind::Fps => "FPS".into(),
     }
 }
 
@@ -847,6 +849,27 @@ fn on_command(hwnd: HWND, cmd: usize, startup: bool) {
                     }
                 });
                 relayout(hwnd); // cửa sổ tự giãn/co theo số vòng
+                if id == sensors::M_FPS {
+                    let on = with_app(|a| {
+                        let on = a.settings.rings.contains(&sensors::M_FPS);
+                        if on {
+                            // Muốn thấy FPS khi chơi thì widget phải nổi trên game và không tự ẩn
+                            a.settings.topmost = true;
+                            a.settings.hide_fullscreen = false;
+                            a.settings.save();
+                        }
+                        on
+                    })
+                    .unwrap_or(false);
+                    sync_fps(hwnd);
+                    if on {
+                        let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        if with_app(|a| a.auto_hidden).unwrap_or(false) {
+                            with_app(|a| a.auto_hidden = false);
+                            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        }
+                    }
+                }
             }
             c if (ID_SCALE..ID_SCALE + SCALES.len()).contains(&c) => {
                 toggle(hwnd, |s| s.scale = SCALES[c - ID_SCALE]);
@@ -873,6 +896,16 @@ fn on_command(hwnd: HWND, cmd: usize, startup: bool) {
             _ => {}
         }
     }
+}
+
+/// Bật bộ đếm FPS khi vòng FPS đang hiện, tắt khi không (để không tốn tài nguyên).
+fn sync_fps(hwnd: HWND) {
+    with_app(|a| {
+        let on = a.settings.rings.contains(&sensors::M_FPS);
+        if let Some(s) = a.sensors.as_mut() {
+            s.set_fps(on, hwnd);
+        }
+    });
 }
 
 /// Hít vào mép màn hình khi thả gần (giống sticky note) rồi lưu vị trí.
@@ -1015,6 +1048,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 a.sensors = Some(s);
             });
+            sync_fps(hwnd);
             refresh(hwnd);
             SetTimer(hwnd, TIMER_READ, 1000, None);
             SetTimer(hwnd, TIMER_WATCH, 1500, None);

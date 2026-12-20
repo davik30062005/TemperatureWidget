@@ -86,7 +86,7 @@ pub struct Renderer {
     factory: ID2D1Factory,
     target: Option<ID2D1HwndRenderTarget>,
     round: ID2D1StrokeStyle,
-    icons: [ID2D1PathGeometry; 4],
+    icons: [ID2D1PathGeometry; 5],
     value_fmt: IDWriteTextFormat,
     caption_fmt: IDWriteTextFormat,
     small_fmt: IDWriteTextFormat,
@@ -179,6 +179,11 @@ impl Renderer {
             let bolt = poly(&factory, &[(&[(13.0, 2.0), (4.5, 13.5), (11.0, 13.5), (10.0, 22.0), (19.5, 10.0), (13.0, 10.0)], true)])?;
             // Nhịp hoạt động (tải)
             let pulse = poly(&factory, &[(&[(2.0, 13.0), (7.0, 13.0), (9.5, 6.0), (14.0, 19.0), (16.5, 11.0), (22.0, 11.0)], false)])?;
+            // Đồng hồ tốc độ (FPS)
+            let gauge = poly(&factory, &[
+                (&[(3.5, 17.0), (3.2, 13.5), (4.4, 9.8), (6.9, 6.9), (10.2, 5.2), (13.8, 5.2), (17.1, 6.9), (19.6, 9.8), (20.8, 13.5), (20.5, 17.0)], false),
+                (&[(12.0, 15.5), (16.0, 9.5)], false),
+            ])?;
             // Thanh RAM
             let ram = poly(&factory, &[
                 (&[(3.0, 7.0), (21.0, 7.0), (21.0, 15.0), (3.0, 15.0)], true),
@@ -202,7 +207,7 @@ impl Renderer {
             }
             small_fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
 
-            Ok(Self { factory, target: None, round, icons: [thermo, bolt, pulse, ram], value_fmt, caption_fmt, small_fmt })
+            Ok(Self { factory, target: None, round, icons: [thermo, bolt, pulse, ram, gauge], value_fmt, caption_fmt, small_fmt })
         }
     }
 
@@ -361,6 +366,7 @@ impl Renderer {
                 Kind::Power => &self.icons[1],
                 Kind::Load => &self.icons[2],
                 Kind::Ram => &self.icons[3],
+                Kind::Fps => &self.icons[4],
             };
             let s = RING * 0.34 / 24.0;
             let (ox, oy) = (cx - 12.0 * s, cy - 12.0 * s - RING * 0.07);
@@ -512,6 +518,7 @@ pub fn fmt_value(v: Option<f32>, kind: Kind) -> String {
             Kind::Temp => format!("{v:.0}°"),
             Kind::Power => format!("{v:.0}W"),
             Kind::Load | Kind::Ram => format!("{v:.0}%"),
+            Kind::Fps => format!("{v:.0}"),
         },
     }
 }
@@ -530,7 +537,13 @@ fn ring_color(frac: f32, kind: Kind) -> D2D1_COLOR_F {
         (0.00, [0x64, 0xD2, 0xFF]), (0.50, [0x0A, 0x84, 0xFF]),
         (0.80, [0xBF, 0x5A, 0xF2]), (1.00, [0xFF, 0x37, 0x5F]),
     ];
+    // FPS: thấp = đỏ, vừa = vàng, cao = xanh
+    const F: [(f32, [u8; 3]); 4] = [
+        (0.00, [0xFF, 0x45, 0x3A]), (0.25, [0xFF, 0x9F, 0x0A]),
+        (0.45, [0xFF, 0xD6, 0x0A]), (0.60, [0x30, 0xD1, 0x58]),
+    ];
     let stops: &[(f32, [u8; 3])] = match kind {
+        Kind::Fps => &F,
         Kind::Temp => &T,
         Kind::Power => &P,
         Kind::Load | Kind::Ram => &L,

@@ -15,7 +15,7 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 use windows::Win32::System::Threading::{CreateMutexW, GetSystemTimes, ReleaseMutex, WaitForSingleObject};
 
 /// Các chỉ số có thể hiển thị (chỉ số mảng = id).
-pub const METRIC_COUNT: usize = 7;
+pub const METRIC_COUNT: usize = 8;
 pub const M_CPU_TEMP: usize = 0;
 pub const M_CPU_POWER: usize = 1;
 pub const M_GPU_TEMP: usize = 2;
@@ -23,6 +23,7 @@ pub const M_GPU_POWER: usize = 3;
 pub const M_CPU_LOAD: usize = 4;
 pub const M_GPU_LOAD: usize = 5;
 pub const M_RAM: usize = 6;
+pub const M_FPS: usize = 7;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -30,6 +31,7 @@ pub enum Kind {
     Power,
     Load,
     Ram,
+    Fps,
 }
 
 pub struct MetricInfo {
@@ -47,6 +49,7 @@ pub const METRICS: [MetricInfo; METRIC_COUNT] = [
     MetricInfo { kind: Kind::Load, caption: "CPU", name: "Tải CPU", max: 100.0 },
     MetricInfo { kind: Kind::Load, caption: "GPU", name: "Tải GPU", max: 100.0 },
     MetricInfo { kind: Kind::Ram, caption: "RAM", name: "RAM đang dùng", max: 100.0 },
+    MetricInfo { kind: Kind::Fps, caption: "FPS", name: "FPS game đang chơi", max: 144.0 },
 ];
 
 pub type Reading = [Option<f32>; METRIC_COUNT];
@@ -64,6 +67,8 @@ pub struct Sensors {
     gpus: Vec<GpuRef>,
     pub gpu_index: usize,
     last_times: Option<(u64, u64)>,
+    fps: Option<crate::fps::Fps>,
+    own_hwnd: windows::Win32::Foundation::HWND,
 }
 
 #[derive(Clone, Copy)]
@@ -121,6 +126,18 @@ impl Sensors {
             gpus: gpus.into_iter().map(|g| g.1).collect(),
             gpu_index: 0,
             last_times: None,
+            fps: None,
+            own_hwnd: Default::default(),
+        }
+    }
+
+    /// Bật/tắt bộ đếm FPS (chỉ chạy khi vòng FPS đang hiện)
+    pub fn set_fps(&mut self, on: bool, own: windows::Win32::Foundation::HWND) {
+        self.own_hwnd = own;
+        if !on {
+            self.fps = None;
+        } else if self.fps.is_none() {
+            self.fps = crate::fps::Fps::start();
         }
     }
 
@@ -223,6 +240,9 @@ impl Sensors {
                 }
             }
             None => {}
+        }
+        if let Some(f) = self.fps.as_mut() {
+            r[M_FPS] = f.read(self.own_hwnd);
         }
         r[M_CPU_LOAD] = self.cpu_load();
         r[M_RAM] = ram_load();
