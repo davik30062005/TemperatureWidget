@@ -18,7 +18,7 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 
 ## Tải về
 
-Vào mục **Releases**, tải file `TemperatureWidget-v0.4.0-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
+Vào mục **Releases**, tải file `TemperatureWidget-v0.4.1-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
 
 ## Yêu cầu
 

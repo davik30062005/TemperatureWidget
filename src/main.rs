@@ -38,6 +38,8 @@ const TIMER_ANIM: usize = 2;
 const TIMER_SLIDER: usize = 3; // tự ẩn thanh trượt khi không dùng
 const TIMER_HOVER: usize = 4; // thu biểu đồ khi chuột rời đi
 const TIMER_WATCH: usize = 5; // dò nền phía sau + game toàn màn hình
+const TIMER_FPS: usize = 6; // đọc FPS nhanh hơn các cảm biến khác
+const FPS_INTERVAL_MS: u32 = 250;
 
 // ID menu
 const ID_TOPMOST: usize = 1;
@@ -381,8 +383,10 @@ fn animate() -> bool {
         for i in 0..METRIC_COUNT {
             let t = a.target[i].unwrap_or(0.0);
             let d = t - a.shown[i];
+            // FPS bám sát giá trị thật (~0,1s); các chỉ số khác trôi êm hơn
+            let f = if i == sensors::M_FPS { 0.45 } else { 0.16 };
             if d.abs() > 0.05 {
-                a.shown[i] += d * 0.16;
+                a.shown[i] += d * f;
                 moving = true;
             } else {
                 a.shown[i] = t;
@@ -906,6 +910,38 @@ fn sync_fps(hwnd: HWND) {
             s.set_fps(on, hwnd);
         }
     });
+    let running = with_app(|a| a.sensors.as_ref().is_some_and(|s| s.fps_on())).unwrap_or(false);
+    unsafe {
+        if running {
+            SetTimer(hwnd, TIMER_FPS, FPS_INTERVAL_MS, None);
+        } else {
+            let _ = KillTimer(hwnd, TIMER_FPS);
+        }
+    }
+}
+
+/// Cập nhật riêng FPS giữa hai lần đọc cảm biến (lịch sử vẫn ghi mỗi giây trong `refresh`).
+fn refresh_fps(hwnd: HWND) {
+    let changed = with_app(|a| {
+        let v = a.sensors.as_mut()?.read_fps();
+        let id = sensors::M_FPS;
+        if let Some(v) = v {
+            if v > a.maxes[id] {
+                a.maxes[id] = (v / 25.0).ceil() * 25.0;
+            }
+        }
+        let changed = a.target[id] != v;
+        a.target[id] = v;
+        Some(changed)
+    })
+    .flatten()
+    .unwrap_or(false);
+    if changed {
+        unsafe {
+            SetTimer(hwnd, TIMER_ANIM, 16, None);
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
 }
 
 /// Hít vào mép màn hình khi thả gần (giống sticky note) rồi lưu vị trí.
@@ -1062,6 +1098,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER => {
             match wp.0 {
                 TIMER_READ => refresh(hwnd),
+                TIMER_FPS => refresh_fps(hwnd),
                 TIMER_SLIDER => {
                     if !with_app(|a| a.dragging).unwrap_or(false) {
                         show_slider(hwnd, false);

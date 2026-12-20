@@ -3,12 +3,12 @@
 //! Vulkan/OpenGL chạy qua DXGI interop) và D3D9 phát ra mỗi khi game đẩy một khung hình,
 //! rồi đếm số khung hình mỗi giây theo từng tiến trình. Cần quyền Admin.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
-use std::time::Instant;
 use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HWND};
 use windows::Win32::System::Diagnostics::Etw::*;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 const SESSION: &str = "TemperatureWidgetFPS";
@@ -18,25 +18,48 @@ const DXGI: GUID = GUID::from_u128(0xCA11C036_0102_4A2D_A6AD_F03CFED5D3C9);
 /// Microsoft-Windows-D3D9 — sự kiện Present::Start = 1
 const D3D9: GUID = GUID::from_u128(0x783ACA0A_790E_4D7F_8451_AA850511C6B9);
 
-/// Số khung hình đã đếm theo PID kể từ lần đọc trước
-static COUNTS: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
+/// Cửa sổ đo FPS tức thì: các khung hình trong 0,5 giây gần nhất
+const WINDOW: f64 = 0.5;
+/// Không có khung hình mới lâu hơn thế này thì coi như tiến trình đó đã ngừng vẽ
+const STALE: f64 = 0.5;
+
+/// Thời điểm (QPC) các lần Present gần đây theo PID
+static FRAMES: Mutex<Option<HashMap<u32, VecDeque<i64>>>> = Mutex::new(None);
+
+fn qpc_now() -> i64 {
+    let mut t = 0i64;
+    unsafe { let _ = QueryPerformanceCounter(&mut t); }
+    t
+}
+
+fn qpc_freq() -> f64 {
+    let mut f = 0i64;
+    unsafe { let _ = QueryPerformanceFrequency(&mut f); }
+    f.max(1) as f64
+}
 
 unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
     let Some(rec) = rec.as_ref() else { return };
     let h = &rec.EventHeader;
     let present = (h.ProviderId == DXGI && h.EventDescriptor.Id == 42) || (h.ProviderId == D3D9 && h.EventDescriptor.Id == 1);
     if present {
-        if let Ok(mut m) = COUNTS.lock() {
-            *m.get_or_insert_with(HashMap::new).entry(h.ProcessId).or_insert(0) += 1;
+        // ClientContext = 1 -> TimeStamp tính bằng QPC
+        let t = h.TimeStamp;
+        let keep = (qpc_freq() * WINDOW * 2.0) as i64;
+        if let Ok(mut m) = FRAMES.lock() {
+            let q = m.get_or_insert_with(HashMap::new).entry(h.ProcessId).or_default();
+            q.push_back(t);
+            // Chỉ giữ ~1 giây gần nhất (kèm giới hạn cứng cho game FPS rất cao)
+            while q.len() > 4096 || q.front().is_some_and(|&f| t - f > keep) {
+                q.pop_front();
+            }
         }
     }
 }
 
 pub struct Fps {
     control: CONTROLTRACE_HANDLE,
-    last: Instant,
-    /// FPS đã làm mượt theo PID đang xem
-    smooth: Option<(u32, f32)>,
+    freq: f64,
 }
 
 fn props_buffer() -> Vec<u64> {
@@ -93,19 +116,38 @@ impl Fps {
                     let _ = CloseTrace(h);
                 }
             });
-            Some(Self { control, last: Instant::now(), smooth: None })
+            Some(Self { control, freq: qpc_freq() })
         }
     }
 
-    /// FPS của cửa sổ đang ở phía trước (None nếu cửa sổ đó không vẽ khung hình nào).
+    /// FPS tức thì của cửa sổ đang ở phía trước, tính từ các khung hình trong `WINDOW` giây
+    /// gần nhất (None nếu cửa sổ đó không vẽ khung hình nào).
     pub fn read(&mut self, own: HWND) -> Option<f32> {
-        let dt = self.last.elapsed().as_secs_f32();
-        self.last = Instant::now();
-        let counts = COUNTS.lock().ok().and_then(|mut m| m.take()).unwrap_or_default();
+        let now = qpc_now();
+        let win = (self.freq * WINDOW) as i64;
+        let stale = (self.freq * STALE) as i64;
+        // PID -> (số khung hình trong cửa sổ, thời điểm khung đầu, thời điểm khung cuối)
+        let stats: HashMap<u32, (usize, i64, i64)> = {
+            let mut g = FRAMES.lock().ok()?;
+            let m = g.get_or_insert_with(HashMap::new);
+            // Bỏ tiến trình đã ngừng vẽ để bảng không phình ra
+            m.retain(|_, q| q.back().is_some_and(|&t| now - t <= stale * 4));
+            m.iter()
+                .filter_map(|(&pid, q)| {
+                    let last = *q.back()?;
+                    if now - last > stale {
+                        return None;
+                    }
+                    let recent = q.iter().rev().take_while(|&&t| now - t <= win);
+                    let (n, first) = recent.fold((0usize, last), |(n, _), &t| (n + 1, t));
+                    Some((pid, (n, first, last)))
+                })
+                .collect()
+        };
         if let Some(p) = std::env::var_os("TW_FPS_DEBUG") {
             use std::io::Write;
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-                let _ = writeln!(f, "{dt:.2}s {counts:?}");
+                let _ = writeln!(f, "{stats:?}");
             }
         }
         let pid = unsafe {
@@ -119,21 +161,17 @@ impl Fps {
         };
         // Game thường tự vẽ trong tiến trình của cửa sổ; app kiểu Chrome/Electron (hoặc game có
         // tiến trình bọc ngoài) vẽ ở tiến trình con -> lấy tiến trình con vẽ nhiều nhất.
-        let (pid, n) = match counts.get(&pid) {
-            Some(&n) => (pid, n),
-            None => descendants(pid).into_iter().filter_map(|p| counts.get(&p).map(|&n| (p, n))).max_by_key(|x| x.1)?,
+        let (n, first, last) = match stats.get(&pid) {
+            Some(&x) => x,
+            None => descendants(pid).into_iter().filter_map(|p| stats.get(&p).copied()).max_by_key(|x| x.0)?,
         };
-        if dt <= 0.05 {
-            return None;
+        if n >= 3 && last > first {
+            // n khung hình -> n-1 khoảng giữa chúng: chính xác, không bị lượng tử theo chu kỳ đọc
+            Some(((n - 1) as f64 * self.freq / (last - first) as f64) as f32)
+        } else {
+            // FPS rất thấp: đếm thẳng số khung trong cửa sổ
+            Some((n as f64 / WINDOW) as f32)
         }
-        let fps = n as f32 / dt;
-        // Làm mượt nhẹ để số không nhảy liên tục
-        let v = match self.smooth {
-            Some((p, old)) if p == pid => old * 0.4 + fps * 0.6,
-            _ => fps,
-        };
-        self.smooth = Some((pid, v));
-        Some(v)
     }
 }
 

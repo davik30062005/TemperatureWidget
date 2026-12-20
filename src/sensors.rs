@@ -131,6 +131,16 @@ impl Sensors {
         }
     }
 
+    /// Chỉ đọc FPS (gọi thường xuyên hơn các cảm biến khác để số FPS gần như tức thì)
+    pub fn read_fps(&mut self) -> Option<f32> {
+        let own = self.own_hwnd;
+        self.fps.as_mut()?.read(own)
+    }
+
+    pub fn fps_on(&self) -> bool {
+        self.fps.is_some()
+    }
+
     /// Bật/tắt bộ đếm FPS (chỉ chạy khi vòng FPS đang hiện)
     pub fn set_fps(&mut self, on: bool, own: windows::Win32::Foundation::HWND) {
         self.own_hwnd = own;
