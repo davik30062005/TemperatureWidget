@@ -55,6 +55,7 @@ pub struct Sensors {
     cpu: Option<CpuSensor>,
     adl: Option<Adl>,
     nv: Option<Nvml>,
+    dx: crate::dxgpu::DxGpus,
     gpus: Vec<GpuRef>,
     pub gpu_index: usize,
     last_times: Option<(u64, u64)>,
@@ -64,6 +65,8 @@ pub struct Sensors {
 enum GpuRef {
     Amd(usize),
     Nv(usize),
+    /// GPU đọc qua API chung của Windows (Intel, hoặc card không có ADL/NVML)
+    Dx(usize),
 }
 
 impl Sensors {
@@ -82,11 +85,26 @@ impl Sensors {
                 gpus.push((is_integrated(&g.name), GpuRef::Amd(i)));
             }
         }
+        use crate::dxgpu::{VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA};
+        let dx = crate::dxgpu::DxGpus::open();
+        let force = std::env::var_os("TW_FORCE_DXGI").is_some(); // để thử đường đọc chung trên mọi card
+        let has_adl = adl.as_ref().is_some_and(|a| !a.gpus.is_empty());
+        let has_nv = nv.as_ref().is_some_and(|n| !n.devices.is_empty());
+        for (i, g) in dx.gpus.iter().enumerate() {
+            let take = force
+                || g.vendor == VENDOR_INTEL
+                || (g.vendor == VENDOR_AMD && !has_adl)
+                || (g.vendor == VENDOR_NVIDIA && !has_nv);
+            if take {
+                gpus.push((g.integrated, GpuRef::Dx(i)));
+            }
+        }
         gpus.sort_by_key(|g| g.0);
         Self {
             cpu: CpuSensor::open(),
             adl,
             nv,
+            dx,
             gpus: gpus.into_iter().map(|g| g.1).collect(),
             gpu_index: 0,
             last_times: None,
@@ -99,6 +117,7 @@ impl Sensors {
             .map(|g| match *g {
                 GpuRef::Amd(i) => self.adl.as_ref().map(|a| a.gpus[i].name.clone()).unwrap_or_default(),
                 GpuRef::Nv(i) => self.nv.as_ref().map(|n| n.devices[i].1.clone()).unwrap_or_default(),
+                GpuRef::Dx(i) => self.dx.gpus[i].name.clone(),
             })
             .collect()
     }
@@ -124,6 +143,23 @@ impl Sensors {
                     r[M_GPU_TEMP] = t;
                     r[M_GPU_POWER] = p;
                     r[M_GPU_LOAD] = l;
+                }
+            }
+            Some(GpuRef::Dx(i)) => {
+                self.dx.sample();
+                let g = &self.dx.gpus[i];
+                let intel_igpu = g.integrated && g.vendor == crate::dxgpu::VENDOR_INTEL;
+                r[M_GPU_TEMP] = self.dx.temperature(g);
+                r[M_GPU_LOAD] = self.dx.load(g);
+                if intel_igpu {
+                    if let Some(cpu) = self.cpu.as_mut().filter(|c| c.vendor == Vendor::Intel) {
+                        // GPU tích hợp nằm chung đế với CPU và không có cảm biến nhiệt riêng:
+                        // dùng nhiệt package (chính là nhiệt của đế chip). Điện: RAPL PP1 (phần đồ họa).
+                        if r[M_GPU_TEMP].is_none() {
+                            r[M_GPU_TEMP] = r[M_CPU_TEMP];
+                        }
+                        r[M_GPU_POWER] = cpu.gt_power();
+                    }
                 }
             }
             None => {}
@@ -203,6 +239,8 @@ const IA32_THERM_STATUS: u64 = 0x19C;
 const IA32_PACKAGE_THERM_STATUS: u64 = 0x1B1;
 const INTEL_RAPL_POWER_UNIT: u64 = 0x606;
 const INTEL_PKG_ENERGY_STATUS: u64 = 0x611;
+/// RAPL PP1 = phần đồ họa tích hợp (GT) trên CPU Intel desktop/laptop
+const INTEL_PP1_ENERGY_STATUS: u64 = 0x641;
 
 struct CpuSensor {
     vendor: Vendor,
@@ -213,8 +251,35 @@ struct CpuSensor {
     tj_max: f32,
     /// CPU có cảm biến nhiệt package (CPUID.06H:EAX bit 6)
     package_sensor: bool,
-    last_energy: Option<(u32, Instant)>,
-    last_power: Option<f32>,
+    pkg: EnergyMeter,
+    gt: EnergyMeter,
+}
+
+/// Tính công suất từ bộ đếm năng lượng 32-bit (tự quay vòng): W = ΔJ / Δt
+#[derive(Default)]
+struct EnergyMeter {
+    last: Option<(u32, Instant)>,
+    power: Option<f32>,
+}
+
+impl EnergyMeter {
+    fn update(&mut self, cur: u32, unit: f64) -> Option<f32> {
+        let now = Instant::now();
+        match self.last {
+            Some((last, t0)) => {
+                let dt = now.duration_since(t0).as_secs_f64();
+                if dt > 0.2 {
+                    let p = (unit * cur.wrapping_sub(last) as f64 / dt) as f32;
+                    self.last = Some((cur, now));
+                    if (0.0..1000.0).contains(&p) {
+                        self.power = Some(p);
+                    }
+                }
+            }
+            None => self.last = Some((cur, now)),
+        }
+        self.power
+    }
 }
 
 impl CpuSensor {
@@ -239,7 +304,7 @@ impl CpuSensor {
             // Mutex dùng chung với HWiNFO / LHM khi truy cập bus PCI
             let pci_mutex = CreateMutexW(None, false, w!("Global\\Access_PCI")).ok();
             let mut cpu = Self {
-                vendor, handle: h, exec, pci_mutex, energy_unit: 0.0, tj_max: 100.0, package_sensor: cpuid(6)[0] & (1 << 6) != 0, last_energy: None, last_power: None,
+                vendor, handle: h, exec, pci_mutex, energy_unit: 0.0, tj_max: 100.0, package_sensor: cpuid(6)[0] & (1 << 6) != 0, pkg: EnergyMeter::default(), gt: EnergyMeter::default(),
             };
             let unit_msr = if vendor == Vendor::AmdZen { AMD_MSR_PWR_UNIT } else { INTEL_RAPL_POWER_UNIT };
             if let Some(unit) = cpu.call("ioctl_read_msr", unit_msr) {
@@ -318,21 +383,16 @@ impl CpuSensor {
         }
         let msr = if self.vendor == Vendor::AmdZen { AMD_MSR_PKG_ENERGY } else { INTEL_PKG_ENERGY_STATUS };
         let cur = self.call("ioctl_read_msr", msr)? as u32;
-        let now = Instant::now();
-        match self.last_energy {
-            Some((last, t0)) => {
-                let dt = now.duration_since(t0).as_secs_f64();
-                if dt > 0.2 {
-                    let p = (self.energy_unit * cur.wrapping_sub(last) as f64 / dt) as f32;
-                    self.last_energy = Some((cur, now));
-                    if (0.0..1000.0).contains(&p) {
-                        self.last_power = Some(p);
-                    }
-                }
-            }
-            None => self.last_energy = Some((cur, now)),
+        self.pkg.update(cur, self.energy_unit)
+    }
+
+    /// Công suất GPU tích hợp Intel (RAPL PP1)
+    fn gt_power(&mut self) -> Option<f32> {
+        if self.vendor != Vendor::Intel || self.energy_unit == 0.0 {
+            return None;
         }
-        self.last_power
+        let cur = self.call("ioctl_read_msr", INTEL_PP1_ENERGY_STATUS)? as u32;
+        self.gt.update(cur, self.energy_unit)
     }
 }
 

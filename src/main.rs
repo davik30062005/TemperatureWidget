@@ -3,6 +3,7 @@
 //! Win32 + Direct2D thuần, không runtime nặng.
 
 mod render;
+mod dxgpu;
 mod sensors;
 mod settings;
 mod system;
@@ -713,7 +714,7 @@ fn show_menu(hwnd: HWND) {
         if let Ok(g) = CreatePopupMenu() {
             let (names, idx) = &gpus;
             if names.is_empty() {
-                add(g, MF_GRAYED, 0, "(không tìm thấy GPU AMD / NVIDIA)");
+                add(g, MF_GRAYED, 0, "(không tìm thấy GPU)");
             }
             for (i, n) in names.iter().enumerate() {
                 add(g, chk(i == *idx), ID_GPU + i, n);
@@ -1002,6 +1003,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     if let Some(i) = s.gpu_names().iter().position(|n| n == name) {
                         s.gpu_index = i;
                     }
+                }
+                if let Some(i) = arg_value("--gpu").and_then(|v| v.parse::<usize>().ok()) {
+                    s.gpu_index = i; // chọn GPU khi chạy thử
                 }
                 a.sensors = Some(s);
             });

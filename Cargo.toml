@@ -1,6 +1,6 @@
 ﻿[package]
 name = "temperature-widget"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 
 [[bin]]
@@ -15,6 +15,7 @@ features = [
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
