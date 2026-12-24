@@ -117,6 +117,13 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    // Bộ cài đặt gọi: tạo hoặc xóa task "khởi động cùng Windows" rồi thoát
+    // Cú pháp: --install-startup [TÊN | MÁY\TÊN | SID]   hoặc   --remove-startup
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--install-startup" || a == "--remove-startup") {
+        let ok = system::set_startup(args[i] == "--install-startup", args.get(i + 1).map(String::as_str));
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     if !test_mode() {
         // Cần quyền Admin để đọc cảm biến CPU qua PawnIO
         if !system::is_elevated() {
@@ -879,7 +886,9 @@ fn on_command(hwnd: HWND, cmd: usize, startup: bool) {
                 toggle(hwnd, |s| s.scale = SCALES[c - ID_SCALE]);
                 relayout(hwnd);
             }
-            ID_STARTUP => system::set_startup(!startup),
+            ID_STARTUP => {
+                system::set_startup(!startup, None);
+            }
             ID_EXIT => {
                 let _ = DestroyWindow(hwnd);
             }

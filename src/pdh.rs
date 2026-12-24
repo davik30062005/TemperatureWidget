@@ -2,8 +2,8 @@
 //! Dùng cho: tải GPU ("GPU Engine"), nhiệt ACPI ("Thermal Zone Information"),
 //! công suất RAPL do Windows cung cấp ("Energy Meter").
 
-use windows::core::{s, w, PCWSTR};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::core::{s, PCWSTR};
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 
 type PdhOpen = unsafe extern "system" fn(PCWSTR, usize, *mut isize) -> u32;
 type PdhAdd = unsafe extern "system" fn(isize, PCWSTR, usize, *mut isize) -> u32;
@@ -25,7 +25,7 @@ impl Counter {
     /// `path` dạng tiếng Anh, có thể dùng `*` cho instance, ví dụ `\Energy Meter(*)\Power`.
     pub fn open(path: &str) -> Option<Self> {
         unsafe {
-            let lib = LoadLibraryW(w!("pdh.dll")).ok()?;
+            let lib = crate::system::load_system("pdh.dll")?;
             let open: PdhOpen = std::mem::transmute(GetProcAddress(lib, s!("PdhOpenQueryW"))?);
             let add: PdhAdd = std::mem::transmute(GetProcAddress(lib, s!("PdhAddEnglishCounterW"))?);
             let collect: PdhCollect = std::mem::transmute(GetProcAddress(lib, s!("PdhCollectQueryData"))?);

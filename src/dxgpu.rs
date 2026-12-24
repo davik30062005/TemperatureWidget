@@ -6,10 +6,11 @@
 //!  - Tải: bộ đếm hiệu năng "\GPU Engine(*)\Utilization Percentage" (giống Task Manager).
 
 use std::ffi::c_void;
-use windows::core::{s, w};
+use std::path::PathBuf;
+use windows::core::s;
 use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 
 pub const VENDOR_AMD: u32 = 0x1002;
 pub const VENDOR_NVIDIA: u32 = 0x10DE;
@@ -21,6 +22,10 @@ pub struct DxGpu {
     pub luid: LUID,
     /// GPU tích hợp (bộ nhớ riêng rất nhỏ)
     pub integrated: bool,
+    /// Vị trí PCI (bus, thiết bị), để ghép với card mà ADL thấy (tên hai bên có thể khác nhau)
+    pub pci: Option<(i32, i32)>,
+    /// Thư mục của driver đang chạy (trong DriverStore)
+    pub driver_dir: Option<PathBuf>,
     kmt: u32,
 }
 
@@ -54,6 +59,16 @@ struct AdapterPerfData {
     power_state_override: u8,
 }
 
+/// D3DKMT_UMDFILENAMEINFO
+#[repr(C)]
+struct UmdFileName {
+    /// KMTUMDVERSION: 2 = DirectX 11
+    version: i32,
+    path: [u16; 260],
+}
+
+const KMTQAITYPE_UMDRIVERNAME: u32 = 1;
+const KMTQAITYPE_ADAPTERADDRESS: u32 = 6;
 const KMTQAITYPE_ADAPTERPERFDATA: u32 = 62;
 
 type FnOpenLuid = unsafe extern "system" fn(*mut OpenFromLuid) -> i32;
@@ -75,7 +90,7 @@ impl DxGpus {
         let mut gpus = Vec::new();
         let (mut open, mut query) = (None::<FnOpenLuid>, None::<FnQuery>);
         unsafe {
-            if let Ok(gdi) = LoadLibraryW(w!("gdi32.dll")) {
+            if let Some(gdi) = crate::system::load_system("gdi32.dll") {
                 open = GetProcAddress(gdi, s!("D3DKMTOpenAdapterFromLuid")).map(|p| std::mem::transmute(p));
                 query = GetProcAddress(gdi, s!("D3DKMTQueryAdapterInfo")).map(|p| std::mem::transmute(p));
             }
@@ -96,7 +111,23 @@ impl DxGpus {
                         Some(f) if f(&mut o) == 0 => o.adapter,
                         _ => 0,
                     };
+                    // D3DKMT_ADAPTERADDRESS: bus, thiết bị, chức năng
+                    let mut at = [0u32; 3];
+                    let pci = if query_info(query, kmt, KMTQAITYPE_ADAPTERADDRESS, &mut at) {
+                        i32::try_from(at[0]).ok().zip(i32::try_from(at[1]).ok())
+                    } else {
+                        None
+                    };
+                    let mut umd = UmdFileName { version: 2, path: [0; 260] };
+                    let driver_dir = if query_info(query, kmt, KMTQAITYPE_UMDRIVERNAME, &mut umd) {
+                        let end = umd.path.iter().position(|&c| c == 0).unwrap_or(umd.path.len());
+                        driver_store_dir(&String::from_utf16_lossy(&umd.path[..end]))
+                    } else {
+                        None
+                    };
                     gpus.push(DxGpu {
+                        pci,
+                        driver_dir,
                         name: String::from_utf16_lossy(&d.Description[..end]).trim().to_string(),
                         vendor: d.VendorId,
                         luid: d.AdapterLuid,
@@ -107,6 +138,13 @@ impl DxGpus {
             }
         }
         Self { gpus, query, pdh: Pdh::open(), loads: Vec::new() }
+    }
+
+    /// Thư mục driver của các card AMD, card rời trước: atiadlxx.dll đúng phiên bản nằm ở đây.
+    pub fn amd_driver_dirs(&self) -> Vec<PathBuf> {
+        let mut amd: Vec<&DxGpu> = self.gpus.iter().filter(|g| g.vendor == VENDOR_AMD).collect();
+        amd.sort_by_key(|g| g.integrated);
+        amd.into_iter().filter_map(|g| g.driver_dir.clone()).collect()
     }
 
     /// Nhiệt độ (°C) do driver báo qua WDDM; None nếu driver không hỗ trợ.
@@ -142,6 +180,30 @@ impl DxGpus {
             .find(|(l, _)| l.LowPart == g.luid.LowPart && l.HighPart == g.luid.HighPart)
             .map(|x| x.1.clamp(0.0, 100.0))
     }
+}
+
+fn query_info<T>(query: Option<FnQuery>, adapter: u32, kind: u32, data: &mut T) -> bool {
+    let Some(q) = query else { return false };
+    if adapter == 0 {
+        return false;
+    }
+    let info = QueryAdapterInfo {
+        adapter,
+        kind,
+        data: data as *mut T as *mut c_void,
+        size: std::mem::size_of::<T>() as u32,
+    };
+    unsafe { q(&info) == 0 }
+}
+
+/// Thư mục chứa file driver, chỉ nhận khi nằm trong DriverStore của Windows (app chạy quyền Admin,
+/// không nạp DLL từ nơi khác). Card phần mềm trả về tên không kèm đường dẫn nên bị bỏ.
+fn driver_store_dir(file: &str) -> Option<PathBuf> {
+    let store = format!("{}\\DriverStore\\", crate::system::system_dir().display()).to_ascii_lowercase();
+    if !file.to_ascii_lowercase().starts_with(&store) {
+        return None;
+    }
+    file.rsplit_once('\\').map(|(dir, _)| PathBuf::from(dir))
 }
 
 impl Pdh {

@@ -18,7 +18,7 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 
 ## Tải về
 
-Vào mục **Releases**, tải file `TemperatureWidget-v0.4.1-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
+Vào mục **Releases**, tải file `TemperatureTools-Setup-1.0.0.exe` rồi chạy để cài đặt. Bộ cài cho chọn cài widget, app [Chỉnh quạt](https://github.com/davik30062005/cpu-fan-control-3d) hoặc cả hai, và khởi động cùng Windows.
 
 ## Yêu cầu
 
@@ -39,7 +39,7 @@ Tải CPU, tải GPU và RAM hiện được mà không cần PawnIO. Nếu khô
 - **Nhiệt CPU AMD**: thanh ghi `Tctl` (SMN `0x59800`), giống mục "CPU (Tctl/Tdie)" trong HWiNFO.
 - **Nhiệt CPU Intel**: `TjMax − IA32_PACKAGE_THERM_STATUS`.
 - **Công suất CPU**: bộ đếm năng lượng RAPL của cả gói CPU, giống mục "CPU Package Power".
-- **GPU AMD**: thư viện ADL. Dòng Polaris dùng Overdrive N/6, dòng mới dùng PMLog.
+- **GPU AMD**: thư viện ADL (`atiadlxx.dll` lấy từ thư mục của driver đang chạy trong DriverStore, không có thì lấy bản trong System32). Dòng Polaris dùng Overdrive N/6, dòng mới dùng PMLog. ADL không đọc được nhiệt hoặc tải thì lấy của Windows.
 - **GPU NVIDIA**: thư viện NVML của driver.
 - **GPU Intel** (và card không có ADL/NVML): nhiệt độ qua `D3DKMTQueryAdapterInfo` (nguồn Task Manager dùng), tải qua bộ đếm hiệu năng `GPU Engine`.
 - **Tải CPU / RAM**: `GetSystemTimes`, `GlobalMemoryStatusEx`.

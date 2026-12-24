@@ -2,15 +2,16 @@
 //!  - CPU AMD Zen (17h/19h/1Ah): nhiệt Tctl (SMN) + công suất Package (RAPL MSR) qua PawnIO + module AMDFamily17.
 //!  - CPU Intel: nhiệt Package (IA32_PACKAGE_THERM_STATUS) + công suất (RAPL) qua PawnIO + module IntelMSR.
 //!    (Module PawnIO: namazso/PawnIO.Modules, LGPL-2.1.)
-//!  - GPU AMD: ADL (atiadlxx.dll). GPU NVIDIA: NVML (nvml.dll).
+//!  - GPU AMD: ADL (atiadlxx.dll của driver đang chạy). GPU NVIDIA: NVML (nvml.dll).
 //!  - Tải CPU (GetSystemTimes), RAM (GlobalMemoryStatusEx).
 //! Hằng số và công thức theo mã nguồn LibreHardwareMonitor.
 
 use std::ffi::{c_void, CStr};
-use std::time::Instant;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use windows::core::{s, w, PCSTR};
 use windows::Win32::Foundation::{FILETIME, HANDLE, HMODULE, WAIT_ABANDONED, WAIT_OBJECT_0};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{CreateMutexW, GetSystemTimes, ReleaseMutex, WaitForSingleObject};
 
@@ -64,6 +65,8 @@ pub struct Sensors {
     adl: Option<Adl>,
     nv: Option<Nvml>,
     dx: crate::dxgpu::DxGpus,
+    /// Lần gần nhất lấy tải GPU dự phòng của Windows cho card AMD
+    dx_sampled: Option<Instant>,
     gpus: Vec<GpuRef>,
     pub gpu_index: usize,
     last_times: Option<(u64, u64)>,
@@ -81,7 +84,9 @@ enum GpuRef {
 
 impl Sensors {
     pub fn new() -> Self {
-        let adl = Adl::open();
+        // Mở DXGI trước để biết thư mục driver AMD đang chạy
+        let dx = crate::dxgpu::DxGpus::open();
+        let adl = Adl::open(&dx.amd_driver_dirs());
         let nv = Nvml::open();
         // Card rời trước, GPU tích hợp sau
         let mut gpus: Vec<(bool, GpuRef)> = Vec::new();
@@ -92,11 +97,12 @@ impl Sensors {
         }
         if let Some(a) = &adl {
             for (i, g) in a.gpus.iter().enumerate() {
-                gpus.push((is_integrated(&g.name), GpuRef::Amd(i)));
+                // Tên ADL của iGPU không phải lúc nào cũng nhận ra được, nên hỏi thêm DXGI theo vị trí PCI
+                let small = dx.gpus.iter().any(|d| d.pci == Some(g.pci) && d.integrated);
+                gpus.push((small || is_integrated(&g.name), GpuRef::Amd(i)));
             }
         }
         use crate::dxgpu::{VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA};
-        let dx = crate::dxgpu::DxGpus::open();
         let force = std::env::var_os("TW_FORCE_DXGI").is_some(); // để thử đường đọc chung trên mọi card
         let has_adl = adl.as_ref().is_some_and(|a| !a.gpus.is_empty());
         let has_nv = nv.as_ref().is_some_and(|n| !n.devices.is_empty());
@@ -123,6 +129,7 @@ impl Sensors {
             adl,
             nv,
             dx,
+            dx_sampled: None,
             gpus: gpus.into_iter().map(|g| g.1).collect(),
             gpu_index: 0,
             last_times: None,
@@ -222,6 +229,23 @@ impl Sensors {
                     r[M_GPU_TEMP] = a.temperature(g);
                     r[M_GPU_POWER] = a.power(g);
                     r[M_GPU_LOAD] = a.activity(g);
+                    // ADL không đọc được: lấy nhiệt và tải của cùng card (theo vị trí PCI) qua API của Windows.
+                    // Không lấy điện: Windows chỉ báo theo %, không phải watt.
+                    if r[M_GPU_TEMP].is_none() || r[M_GPU_LOAD].is_none() {
+                        if let Some(j) = self.dx.gpus.iter().position(|d| d.pci == Some(g.pci)) {
+                            if r[M_GPU_TEMP].is_none() {
+                                r[M_GPU_TEMP] = self.dx.temperature(&self.dx.gpus[j]);
+                            }
+                            if r[M_GPU_LOAD].is_none() {
+                                self.dx.sample();
+                                // Số đầu tiên sau một lúc không thu thập là trung bình cả quãng đó: bỏ.
+                                let last = self.dx_sampled.replace(Instant::now());
+                                if last.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+                                    r[M_GPU_LOAD] = self.dx.load(&self.dx.gpus[j]);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Some(GpuRef::Nv(i)) => {
@@ -378,9 +402,8 @@ impl CpuSensor {
     fn open() -> Result<Self, String> {
         let vendor = cpu_vendor().ok_or("CPU chưa được hỗ trợ")?;
         unsafe {
-            let lib = LoadLibraryW(w!("C:\\Program Files\\PawnIO\\PawnIOLib.dll"))
-                .or_else(|_| LoadLibraryW(w!("PawnIOLib.dll")))
-                .map_err(|_| "chưa cài PawnIO".to_string())?;
+            let dll = crate::system::program_files().join("PawnIO").join("PawnIOLib.dll");
+            let lib = crate::system::load_full(&dll).ok_or("chưa cài PawnIO".to_string())?;
             let f = |n: PCSTR| GetProcAddress(lib, n).ok_or("PawnIO quá cũ, hãy cài bản mới".to_string());
             let open: PawnOpen = std::mem::transmute(f(s!("pawnio_open"))?);
             let load: PawnLoad = std::mem::transmute(f(s!("pawnio_load"))?);
@@ -536,6 +559,7 @@ struct PmActivity {
 
 type AllocCb = unsafe extern "C" fn(i32) -> *mut c_void;
 type FnCreate = unsafe extern "C" fn(AllocCb, i32, *mut *mut c_void) -> i32;
+type FnDestroy = unsafe extern "C" fn(*mut c_void) -> i32;
 type FnNum = unsafe extern "C" fn(*mut c_void, *mut i32) -> i32;
 type FnInfo = unsafe extern "C" fn(*mut c_void, *mut AdapterInfo, i32) -> i32;
 type FnCaps = unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32, *mut i32) -> i32;
@@ -553,6 +577,8 @@ unsafe extern "C" fn adl_alloc(size: i32) -> *mut c_void {
 pub struct Gpu {
     pub name: String,
     index: i32,
+    /// Vị trí PCI (bus, thiết bị)
+    pci: (i32, i32),
     od_version: i32,
 }
 
@@ -582,9 +608,25 @@ fn is_integrated(name: &str) -> bool {
 }
 
 impl Adl {
-    fn open() -> Option<Self> {
+    /// atiadlxx.dll trong System32 có thể còn sót từ driver khác (mọi phép đọc đều lỗi),
+    /// nên thử bản đi kèm driver đang chạy trước.
+    fn open(driver_dirs: &[PathBuf]) -> Option<Self> {
+        driver_dirs
+            .iter()
+            .map(|d| d.join("atiadlxx.dll"))
+            .chain([crate::system::system_dir().join("atiadlxx.dll")])
+            .find_map(|path| {
+                let lib = crate::system::load_full(&path)?;
+                let adl = Self::start(lib);
+                if adl.is_none() {
+                    crate::system::free_library(lib);
+                }
+                adl
+            })
+    }
+
+    fn start(lib: HMODULE) -> Option<Self> {
         unsafe {
-            let lib = LoadLibraryW(w!("atiadlxx.dll")).ok()?;
             let create: FnCreate = proc(lib, c"ADL2_Main_Control_Create")?;
             let num: FnNum = proc(lib, c"ADL2_Adapter_NumberOfAdapters_Get")?;
             let info: FnInfo = proc(lib, c"ADL2_Adapter_AdapterInfo_Get")?;
@@ -594,14 +636,20 @@ impl Adl {
             if create(adl_alloc, 1, &mut ctx) != 0 {
                 return None;
             }
-            let mut n = 0;
-            if num(ctx, &mut n) != 0 || n <= 0 {
+            let adapters = || {
+                let mut n = 0;
+                if num(ctx, &mut n) != 0 || n <= 0 {
+                    return None;
+                }
+                let mut infos: Vec<AdapterInfo> = (0..n).map(|_| std::mem::zeroed()).collect();
+                (info(ctx, infos.as_mut_ptr(), n * std::mem::size_of::<AdapterInfo>() as i32) == 0).then_some(infos)
+            };
+            let Some(infos) = adapters() else {
+                if let Some(destroy) = proc::<FnDestroy>(lib, c"ADL2_Main_Control_Destroy") {
+                    destroy(ctx);
+                }
                 return None;
-            }
-            let mut infos: Vec<AdapterInfo> = (0..n).map(|_| std::mem::zeroed()).collect();
-            if info(ctx, infos.as_mut_ptr(), n * std::mem::size_of::<AdapterInfo>() as i32) != 0 {
-                return None;
-            }
+            };
 
             let mut gpus: Vec<Gpu> = Vec::new();
             let mut seen: Vec<(i32, i32)> = Vec::new();
@@ -618,7 +666,7 @@ impl Adl {
                         od_version = ver;
                     }
                 }
-                gpus.push(Gpu { name: cstr(&a.adapter_name), index: a.adapter_index, od_version });
+                gpus.push(Gpu { name: cstr(&a.adapter_name), index: a.adapter_index, pci: (a.bus_number, a.device_number), od_version });
             }
 
             Some(Self {
@@ -639,11 +687,12 @@ impl Adl {
         (unsafe { f(self.ctx, g.index, &mut *d) } == 0).then_some(d)
     }
 
-    fn pm_sensor(&self, g: &Gpu, ids: &[usize]) -> Option<f32> {
+    /// `min`: giá trị nhỏ nhất được coi là số đo.
+    fn pm_sensor(&self, g: &Gpu, ids: &[usize], min: i32) -> Option<f32> {
         let d = self.pmlog(g)?;
         ids.iter().find_map(|&i| {
             let [sup, v] = d.sensors[i];
-            (sup != 0 && v > 0).then_some(v as f32)
+            (sup != 0 && v >= min).then_some(v as f32)
         })
     }
 
@@ -670,7 +719,7 @@ impl Adl {
             }
         }
         // GPU đời mới: PMLog. 8 = TEMPERATURE_EDGE, 28 = TEMPERATURE_GFX
-        self.pm_sensor(g, &[8, 28])
+        self.pm_sensor(g, &[8, 28], 1)
     }
 
     fn power(&self, g: &Gpu) -> Option<f32> {
@@ -684,7 +733,7 @@ impl Adl {
             }
         }
         // 23 = ASIC_POWER, 73 = BOARD_POWER
-        self.pm_sensor(g, &[23, 73])
+        self.pm_sensor(g, &[23, 73], 1)
     }
 
     fn activity(&self, g: &Gpu) -> Option<f32> {
@@ -696,8 +745,8 @@ impl Adl {
                 }
             }
         }
-        // 19 = INFO_ACTIVITY_GFX
-        self.pm_sensor(g, &[19])
+        // 19 = INFO_ACTIVITY_GFX; card đang rảnh thì tải là 0
+        self.pm_sensor(g, &[19], 0)
     }
 }
 
@@ -728,9 +777,8 @@ struct Nvml {
 impl Nvml {
     fn open() -> Option<Self> {
         unsafe {
-            let lib = LoadLibraryW(w!("nvml.dll"))
-                .or_else(|_| LoadLibraryW(w!("C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll")))
-                .ok()?;
+            let lib = crate::system::load_system("nvml.dll")
+                .or_else(|| crate::system::load_full(&crate::system::program_files().join(r"NVIDIA Corporation\NVSMI\nvml.dll")))?;
             let init: NvInit = proc(lib, c"nvmlInit_v2")?;
             let count: NvCount = proc(lib, c"nvmlDeviceGetCount_v2")?;
             let handle: NvHandle = proc(lib, c"nvmlDeviceGetHandleByIndex_v2")?;
