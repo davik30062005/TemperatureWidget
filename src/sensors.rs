@@ -76,7 +76,7 @@ pub struct Sensors {
     adl: Option<Adl>,
     nv: Option<Nvml>,
     dx: crate::dxgpu::DxGpus,
-    /// Lần gần nhất lấy tải GPU dự phòng của Windows cho card AMD
+    /// Lần gần nhất lấy tải GPU của Windows cho card AMD
     dx_sampled: Option<Instant>,
     gpus: Vec<GpuRef>,
     pub gpu_index: usize,
@@ -239,22 +239,27 @@ impl Sensors {
                     let g = &a.gpus[i];
                     r[M_GPU_TEMP] = a.temperature(g);
                     r[M_GPU_POWER] = a.power(g);
-                    r[M_GPU_LOAD] = a.activity(g);
-                    // ADL không đọc được: lấy nhiệt và tải của cùng card (theo vị trí PCI) qua API của Windows.
+                    let same = self.dx.gpus.iter().position(|d| d.pci == Some(g.pci));
+                    // Tải: ưu tiên bộ đếm của Windows (trung bình cả giây, giống Task Manager).
+                    // ADL trên Polaris trả về mức tức thời, nhảy 0 ↔ 99% dù card gần như rảnh.
+                    r[M_GPU_LOAD] = match same {
+                        Some(j) => {
+                            self.dx.sample();
+                            // Số đầu tiên sau một lúc không thu thập là trung bình cả quãng đó: bỏ.
+                            let last = self.dx_sampled.replace(Instant::now());
+                            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+                                self.dx.load(&self.dx.gpus[j]).or_else(|| a.activity(g))
+                            } else {
+                                None
+                            }
+                        }
+                        None => a.activity(g),
+                    };
+                    // ADL không đọc được nhiệt: lấy của cùng card (theo vị trí PCI) qua API của Windows.
                     // Không lấy điện: Windows chỉ báo theo %, không phải watt.
-                    if r[M_GPU_TEMP].is_none() || r[M_GPU_LOAD].is_none() {
-                        if let Some(j) = self.dx.gpus.iter().position(|d| d.pci == Some(g.pci)) {
-                            if r[M_GPU_TEMP].is_none() {
-                                r[M_GPU_TEMP] = self.dx.temperature(&self.dx.gpus[j]);
-                            }
-                            if r[M_GPU_LOAD].is_none() {
-                                self.dx.sample();
-                                // Số đầu tiên sau một lúc không thu thập là trung bình cả quãng đó: bỏ.
-                                let last = self.dx_sampled.replace(Instant::now());
-                                if last.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
-                                    r[M_GPU_LOAD] = self.dx.load(&self.dx.gpus[j]);
-                                }
-                            }
+                    if r[M_GPU_TEMP].is_none() {
+                        if let Some(j) = same {
+                            r[M_GPU_TEMP] = self.dx.temperature(&self.dx.gpus[j]);
                         }
                     }
                 }

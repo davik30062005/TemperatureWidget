@@ -40,6 +40,8 @@ const TIMER_HOVER: usize = 4; // thu biểu đồ khi chuột rời đi
 const TIMER_WATCH: usize = 5; // dò nền phía sau + game toàn màn hình
 const TIMER_FPS: usize = 6; // đọc FPS nhanh hơn các cảm biến khác
 const FPS_INTERVAL_MS: u32 = 250;
+/// Các chỉ số khác FPS hiện trung bình của chừng này lần đọc gần nhất (mỗi giây một lần) cho đỡ nhảy số
+const SMOOTH: usize = 3;
 
 // ID menu
 const ID_TOPMOST: usize = 1;
@@ -309,7 +311,7 @@ fn refresh(hwnd: HWND) {
         let s = a.sensors.as_mut()?;
         let r = s.read();
         for id in 0..METRIC_COUNT {
-            a.target[id] = r[id];
+            let mut show = r[id];
             if let Some(v) = r[id] {
                 // Tự nới thang đo nếu vượt
                 if v > a.maxes[id] {
@@ -320,18 +322,22 @@ fn refresh(hwnd: HWND) {
                     h.pop_front();
                 }
                 h.push_back(v);
+                if id != sensors::M_FPS {
+                    show = Some(recent_mean(h));
+                }
             }
+            a.target[id] = show;
         }
         // Chú thích khay: các chỉ số đang hiện
         let tip: Vec<String> = a
             .settings
             .rings
             .iter()
-            .map(|&id| format!("{} {}", short_name(id), render::fmt_value(r[id], METRICS[id].kind)))
+            .map(|&id| format!("{} {}", short_name(id), render::fmt_value(a.target[id], METRICS[id].kind)))
             .collect();
         let tip = tip.join(" · ");
 
-        // Cảnh báo quá nhiệt
+        // Cảnh báo quá nhiệt: dùng số đo thật, không chờ số trung bình
         let hot = [M_CPU_TEMP, M_GPU_TEMP].into_iter().filter_map(|id| r[id].map(|v| (id, v))).max_by(|x, y| x.1.total_cmp(&y.1));
         let th = a.settings.alert_temp;
         let mut toast = None;
@@ -370,6 +376,12 @@ fn refresh(hwnd: HWND) {
         SetTimer(hwnd, TIMER_ANIM, 16, None);
         let _ = InvalidateRect(hwnd, None, false);
     }
+}
+
+/// Trung bình `SMOOTH` lần đọc gần nhất (ít hơn khi mới chạy).
+fn recent_mean(h: &VecDeque<f32>) -> f32 {
+    let n = h.len().clamp(1, SMOOTH);
+    h.iter().rev().take(n).sum::<f32>() / n as f32
 }
 
 fn short_name(id: usize) -> String {
@@ -1148,5 +1160,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shown_value_is_the_mean_of_the_last_readings() {
+        assert_eq!(recent_mean(&VecDeque::from([10.0])), 10.0);
+        assert_eq!(recent_mean(&VecDeque::from([10.0, 20.0])), 15.0);
+        assert_eq!(recent_mean(&VecDeque::from([99.0, 10.0, 20.0, 60.0])), 30.0);
     }
 }

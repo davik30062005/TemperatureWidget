@@ -8,6 +8,7 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 - Tự đọc cảm biến, không cần LibreHardwareMonitor hay HWiNFO chạy nền.
 - **Tự chọn thông số**: nhiệt, điện, tải CPU; nhiệt, điện, tải GPU; RAM. Các vòng luôn xếp theo nhóm CPU rồi GPU. Bật cùng lúc bao nhiêu cũng được, cửa sổ tự giãn hoặc co cho vừa.
 - **FPS game đang chơi**: đo theo cách PresentMon (sự kiện Present của DirectX qua ETW). Bật vòng FPS thì widget tự ghim trên game; cần chạy game ở chế độ cửa sổ hoặc toàn màn hình không viền.
+- **Số êm, FPS tức thời**: FPS cập nhật 4 lần mỗi giây; các chỉ số khác là trung bình 3 giây gần nhất nên không nhảy loạn.
 - **Biểu đồ 5 phút**: rê chuột lên một vòng để xem lịch sử, kèm mức thấp và cao nhất.
 - **Cảnh báo quá nhiệt**: khi vượt ngưỡng (70–95°C) thì viền nhấp nháy đỏ và Windows hiện thông báo.
 - **Chữ tự đổi màu**: chuyển sang chữ tối khi phía sau widget là nền sáng.
@@ -18,7 +19,7 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 
 ## Tải về
 
-Vào mục **Releases**, tải file `TemperatureTools-Setup-1.0.1.exe` rồi chạy để cài đặt. Bộ cài cho chọn cài widget, app [Chỉnh quạt](https://github.com/davik30062005/cpu-fan-control-3d) hoặc cả hai, và khởi động cùng Windows.
+Vào mục **Releases**, tải file `TemperatureTools-Setup-1.1.1.exe` rồi chạy để cài đặt. Bộ cài cho chọn cài widget, app [Chỉnh quạt](https://github.com/davik30062005/cpu-fan-control-3d) hoặc cả hai, và khởi động cùng Windows.
 
 ## Yêu cầu
 
@@ -39,7 +40,7 @@ Tải CPU, tải GPU và RAM hiện được mà không cần PawnIO. Nếu khô
 - **Nhiệt CPU AMD**: thanh ghi `Tctl` (SMN `0x59800`), giống mục "CPU (Tctl/Tdie)" trong HWiNFO.
 - **Nhiệt CPU Intel**: `TjMax − IA32_PACKAGE_THERM_STATUS`.
 - **Công suất CPU**: bộ đếm năng lượng RAPL của cả gói CPU, giống mục "CPU Package Power".
-- **GPU AMD**: thư viện ADL (`atiadlxx.dll` lấy từ thư mục của driver đang chạy trong DriverStore, không có thì lấy bản trong System32). Dòng Polaris dùng Overdrive N/6, dòng mới dùng PMLog. ADL không đọc được nhiệt hoặc tải thì lấy của Windows.
+- **GPU AMD**: thư viện ADL (`atiadlxx.dll` lấy từ thư mục của driver đang chạy trong DriverStore, không có thì lấy bản trong System32). Dòng Polaris dùng Overdrive N/6, dòng mới dùng PMLog. Tải lấy từ bộ đếm `GPU Engine` của Windows cho khớp Task Manager (số của ADL là mức tức thời nên nhảy loạn), không có thì mới dùng ADL. ADL không đọc được nhiệt thì lấy của Windows.
 - **GPU NVIDIA**: thư viện NVML của driver.
 - **GPU Intel** (và card không có ADL/NVML): nhiệt độ qua `D3DKMTQueryAdapterInfo` (nguồn Task Manager dùng), tải qua bộ đếm hiệu năng `GPU Engine`.
 - **Tải CPU / RAM**: `GetSystemTimes`, `GlobalMemoryStatusEx`.

@@ -211,39 +211,60 @@ impl Pdh {
         crate::pdh::Counter::open("\\GPU Engine(*)\\Utilization Percentage").map(Pdh)
     }
 
-    /// Tải mỗi GPU = max theo loại engine của tổng các engine cùng loại (cách Task Manager tính).
     fn loads(&self) -> Vec<(LUID, f32)> {
-        {
-            let mut per: Vec<(LUID, String, f32)> = Vec::new();
-            for (name, value) in self.0.values() {
-                let Some((luid, eng)) = parse_instance(&name) else { continue };
-                match per.iter_mut().find(|p| same(&p.0, &luid) && p.1 == eng) {
-                    Some(p) => p.2 += value as f32,
-                    None => per.push((luid, eng, value as f32)),
-                }
-            }
-            let mut out: Vec<(LUID, f32)> = Vec::new();
-            for (l, _, v) in per {
-                match out.iter_mut().find(|o| same(&o.0, &l)) {
-                    Some(o) => o.1 = o.1.max(v),
-                    None => out.push((l, v)),
-                }
-            }
-            out
+        busiest_engine(self.0.values())
+    }
+}
+
+/// Tải mỗi GPU = engine bận nhất, mỗi engine là tổng của mọi tiến trình (cách Task Manager tính).
+fn busiest_engine(values: Vec<(String, f64)>) -> Vec<(LUID, f32)> {
+    let mut per: Vec<(LUID, String, f32)> = Vec::new();
+    for (name, value) in values {
+        let Some((luid, eng)) = parse_instance(&name) else { continue };
+        match per.iter_mut().find(|p| same(&p.0, &luid) && p.1 == eng) {
+            Some(p) => p.2 += value as f32,
+            None => per.push((luid, eng, value as f32)),
         }
     }
+    let mut out: Vec<(LUID, f32)> = Vec::new();
+    for (l, _, v) in per {
+        match out.iter_mut().find(|o| same(&o.0, &l)) {
+            Some(o) => o.1 = o.1.max(v),
+            None => out.push((l, v)),
+        }
+    }
+    out
 }
 
 fn same(a: &LUID, b: &LUID) -> bool {
     a.LowPart == b.LowPart && a.HighPart == b.HighPart
 }
 
-/// "pid_1234_luid_0x00000000_0x0000D5A3_phys_0_eng_0_engtype_3D" -> (LUID, "3D")
+/// "pid_1234_luid_0x00000000_0x0000D5A3_phys_0_eng_0_engtype_3D" -> (LUID, "phys_0_eng_0_engtype_3D")
 fn parse_instance(name: &str) -> Option<(LUID, String)> {
     let rest = &name[name.find("luid_0x")? + 7..];
     let hi = u32::from_str_radix(rest.get(..8)?, 16).ok()?;
     let rest = rest.get(8..)?.strip_prefix("_0x")?;
     let lo = u32::from_str_radix(rest.get(..8)?, 16).ok()?;
-    let eng = name.rsplit("engtype_").next().unwrap_or("").to_string();
+    let eng = rest.get(8..)?.trim_start_matches('_').to_string();
     Some((LUID { LowPart: lo, HighPart: hi as i32 }, eng))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_is_the_busiest_engine_summed_over_processes() {
+        let v = |pid: u32, luid: &str, eng: &str, x: f64| (format!("pid_{pid}_luid_0x00000000_0x{luid}_phys_0_{eng}"), x);
+        let out = busiest_engine(vec![
+            v(1, "0000D5A3", "eng_0_engtype_3D", 20.0),
+            v(2, "0000D5A3", "eng_0_engtype_3D", 10.0),
+            v(1, "0000D5A3", "eng_2_engtype_3D", 25.0), // engine khác cùng loại: không cộng dồn
+            v(1, "0000D5A3", "eng_9_engtype_Copy", 5.0),
+            v(1, "0000BEEF", "eng_0_engtype_3D", 70.0),
+        ]);
+        let got: Vec<(u32, f32)> = out.iter().map(|(l, x)| (l.LowPart, *x)).collect();
+        assert_eq!(got, [(0xD5A3, 30.0), (0xBEEF, 70.0)]);
+    }
 }
