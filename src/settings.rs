@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::sensors::METRIC_COUNT;
+use crate::sensors::{self, METRIC_COUNT};
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -85,7 +85,8 @@ impl Settings {
                 "glass" => s.glass = v.parse().unwrap_or(0).min(2),
                 "gpu" if !v.is_empty() => s.gpu = Some(v.to_string()),
                 "rings" => {
-                    let r: Vec<usize> = v.split(',').filter_map(|x| x.trim().parse().ok()).filter(|&x| x < METRIC_COUNT).collect();
+                    let mut r: Vec<usize> = v.split(',').filter_map(|x| x.trim().parse().ok()).filter(|&x| x < METRIC_COUNT).collect();
+                    sensors::sort_rings(&mut r);
                     if !r.is_empty() {
                         s.rings = r;
                     }

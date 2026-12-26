@@ -725,8 +725,8 @@ fn show_menu(hwnd: HWND) {
         add(m, MF_STRING, ID_TOGGLE_SHOW, if visible { "Ẩn widget" } else { "Hiện widget" });
         sep(m);
         if let Ok(g) = CreatePopupMenu() {
-            for (id, mi) in METRICS.iter().enumerate() {
-                add(g, chk(s.rings.contains(&id)), ID_METRIC + id, mi.name);
+            for id in sensors::DISPLAY_ORDER {
+                add(g, chk(s.rings.contains(&id)), ID_METRIC + id, METRICS[id].name);
             }
             sub(m, g, "Thông số hiển thị");
         }
@@ -851,7 +851,7 @@ fn on_command(hwnd: HWND, cmd: usize, startup: bool) {
                         }
                     } else {
                         s.rings.push(id);
-                        s.rings.sort_unstable();
+                        sensors::sort_rings(&mut s.rings);
                     }
                 });
                 with_app(|a| {

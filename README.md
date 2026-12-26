@@ -6,7 +6,7 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 
 - Viết bằng **Rust** thuần (Win32 + Direct2D). Chỉ một file exe khoảng 480 KB, dùng khoảng **25 MB RAM**.
 - Tự đọc cảm biến, không cần LibreHardwareMonitor hay HWiNFO chạy nền.
-- **Tự chọn thông số**: nhiệt CPU, điện CPU, nhiệt GPU, điện GPU, tải CPU, tải GPU, RAM. Bật cùng lúc bao nhiêu cũng được, cửa sổ tự giãn hoặc co cho vừa.
+- **Tự chọn thông số**: nhiệt, điện, tải CPU; nhiệt, điện, tải GPU; RAM. Các vòng luôn xếp theo nhóm CPU rồi GPU. Bật cùng lúc bao nhiêu cũng được, cửa sổ tự giãn hoặc co cho vừa.
 - **FPS game đang chơi**: đo theo cách PresentMon (sự kiện Present của DirectX qua ETW). Bật vòng FPS thì widget tự ghim trên game; cần chạy game ở chế độ cửa sổ hoặc toàn màn hình không viền.
 - **Biểu đồ 5 phút**: rê chuột lên một vòng để xem lịch sử, kèm mức thấp và cao nhất.
 - **Cảnh báo quá nhiệt**: khi vượt ngưỡng (70–95°C) thì viền nhấp nháy đỏ và Windows hiện thông báo.
@@ -18,7 +18,7 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 
 ## Tải về
 
-Vào mục **Releases**, tải file `TemperatureTools-Setup-1.0.0.exe` rồi chạy để cài đặt. Bộ cài cho chọn cài widget, app [Chỉnh quạt](https://github.com/davik30062005/cpu-fan-control-3d) hoặc cả hai, và khởi động cùng Windows.
+Vào mục **Releases**, tải file `TemperatureTools-Setup-1.0.1.exe` rồi chạy để cài đặt. Bộ cài cho chọn cài widget, app [Chỉnh quạt](https://github.com/davik30062005/cpu-fan-control-3d) hoặc cả hai, và khởi động cùng Windows.
 
 ## Yêu cầu
 

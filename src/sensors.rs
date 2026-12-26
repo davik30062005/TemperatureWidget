@@ -26,6 +26,17 @@ pub const M_GPU_LOAD: usize = 5;
 pub const M_RAM: usize = 6;
 pub const M_FPS: usize = 7;
 
+/// Thứ tự hiện trên widget và trong menu: nhóm CPU, nhóm GPU, rồi RAM và FPS.
+/// Tách khỏi id vì id được lưu trong settings.ini, đổi id sẽ làm hỏng cài đặt cũ.
+pub const DISPLAY_ORDER: [usize; METRIC_COUNT] =
+    [M_CPU_TEMP, M_CPU_POWER, M_CPU_LOAD, M_GPU_TEMP, M_GPU_POWER, M_GPU_LOAD, M_RAM, M_FPS];
+
+/// Xếp các vòng theo DISPLAY_ORDER và bỏ id trùng.
+pub fn sort_rings(rings: &mut Vec<usize>) {
+    rings.sort_by_key(|id| DISPLAY_ORDER.iter().position(|d| d == id));
+    rings.dedup();
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Temp,
