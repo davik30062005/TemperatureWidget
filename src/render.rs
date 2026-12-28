@@ -11,7 +11,7 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-use crate::sensors::{Kind, METRICS, METRIC_COUNT};
+use crate::sensors::{Kind, METRICS, METRIC_COUNT, M_GPU_TEMP};
 
 pub const RING: f32 = 78.0;
 pub const COL_W: f32 = 82.0;
@@ -86,7 +86,7 @@ pub struct Renderer {
     factory: ID2D1Factory,
     target: Option<ID2D1HwndRenderTarget>,
     round: ID2D1StrokeStyle,
-    icons: [ID2D1PathGeometry; 5],
+    icons: [ID2D1PathGeometry; 6],
     value_fmt: IDWriteTextFormat,
     caption_fmt: IDWriteTextFormat,
     small_fmt: IDWriteTextFormat,
@@ -175,6 +175,39 @@ impl Renderer {
                 s.EndFigure(D2D1_FIGURE_END_OPEN);
                 s.Close()?;
             }
+            // Card đồ họa hai quạt (nhiệt GPU)
+            let gpu_card = factory.CreatePathGeometry()?;
+            {
+                let s = gpu_card.Open()?;
+                let lines: [&[(f32, f32)]; 3] = [
+                    &[(1.5, 4.0), (1.5, 20.0)],
+                    &[(1.5, 6.0), (22.5, 6.0), (22.5, 17.0), (1.5, 17.0)],
+                    &[(5.0, 17.0), (5.0, 19.5), (12.0, 19.5), (12.0, 17.0)],
+                ];
+                for pts in lines {
+                    s.BeginFigure(pt(pts[0].0, pts[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
+                    for p in &pts[1..] {
+                        s.AddLine(pt(p.0, p.1));
+                    }
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                let (cy, rad) = (11.5, 2.8);
+                for cx in [8.0, 16.5] {
+                    // Mỗi quạt là hai nửa đường tròn
+                    s.BeginFigure(pt(cx - rad, cy), D2D1_FIGURE_BEGIN_HOLLOW);
+                    for x in [cx + rad, cx - rad] {
+                        s.AddArc(&D2D1_ARC_SEGMENT {
+                            point: pt(x, cy),
+                            size: D2D_SIZE_F { width: rad, height: rad },
+                            rotationAngle: 0.0,
+                            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                            arcSize: D2D1_ARC_SIZE_SMALL,
+                        });
+                    }
+                    s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                }
+                s.Close()?;
+            }
             // Tia sét (công suất)
             let bolt = poly(&factory, &[(&[(13.0, 2.0), (4.5, 13.5), (11.0, 13.5), (10.0, 22.0), (19.5, 10.0), (13.0, 10.0)], true)])?;
             // Nhịp hoạt động (tải)
@@ -207,7 +240,7 @@ impl Renderer {
             }
             small_fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
 
-            Ok(Self { factory, target: None, round, icons: [thermo, bolt, pulse, ram, gauge], value_fmt, caption_fmt, small_fmt })
+            Ok(Self { factory, target: None, round, icons: [thermo, bolt, pulse, ram, gauge, gpu_card], value_fmt, caption_fmt, small_fmt })
         }
     }
 
@@ -362,6 +395,8 @@ impl Renderer {
 
             // Icon giữa vòng
             let icon = match m.kind {
+                // Nhiệt GPU dùng hình card đồ họa để không lẫn với nhiệt CPU
+                Kind::Temp if id == M_GPU_TEMP => &self.icons[5],
                 Kind::Temp => &self.icons[0],
                 Kind::Power => &self.icons[1],
                 Kind::Load => &self.icons[2],
