@@ -19,7 +19,9 @@ Widget nổi trên màn hình Windows 11. Nó hiển thị **nhiệt độ, côn
 
 ## Tải về
 
-Vào mục **Releases**, tải file `TemperatureTools-Setup-1.1.1.exe` rồi chạy để cài đặt. Bộ cài cho chọn cài widget, app [Chỉnh quạt](https://github.com/davik30062005/cpu-fan-control-3d) hoặc cả hai, và khởi động cùng Windows.
+Bản mới nhất: vào mục **Releases**, tải `TemperatureWidget-v0.4.5-win-x64.zip`, giải nén rồi chạy `TemperatureWidget.exe`.
+
+Muốn dùng bộ cài đặt: tải `TemperatureTools-Setup-1.1.1.exe` ở bản [v0.4.4](https://github.com/davik30062005/TemperatureWidget/releases/tag/v0.4.4) (kèm widget 0.4.4). Bộ cài cho chọn cài widget, app [Chỉnh quạt](https://github.com/davik30062005/cpu-fan-control-3d) hoặc cả hai, và khởi động cùng Windows.
 
 ## Yêu cầu
 
